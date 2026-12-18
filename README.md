@@ -1,0 +1,50 @@
+# Kosh drivers
+
+Native database adapters, data types and the Rust driver SDK for [Kosh](https://github.com/koshdb/kosh). Build one driver here without compiling the desktop or creating a database account.
+
+## Build and verify SQLite
+
+Use stable Rust with edition 2024 support and a native C/C++ toolchain. SQLite and DuckDB compile bundled engine libraries. DuckDB also needs a working C++ compiler and can take substantially longer to build.
+
+```sh
+cargo xtask build --only sqlite
+cargo xtask verify --only sqlite
+```
+
+For a complete package set, omit `--only` on both commands. For a specific target, add the same `--target` triple to both commands. Cross-compiling also requires the appropriate Rust target, linker and native SDK.
+
+```sh
+cargo xtask build --target aarch64-apple-darwin --only postgresql redis
+cargo xtask verify --target aarch64-apple-darwin --only postgresql redis
+```
+
+After building all eight packages for the host, run `cargo xtask smoke`. It verifies the entire index before starting any process. SQLite, DuckDB and libSQL run `SELECT 42` in memory. The other five packages must reject commands before login. Each process has a 30-second timeout. Run this test only on packages built from trusted source.
+
+Each build writes the selected executables and replaces the target's index in `dist/drivers/`. Use the same driver order when verifying a subset. An older executable left in the directory is outside that subset. Use a clean checkout for distribution.
+
+| Package family | Engines | Cargo features |
+| --- | --- | --- |
+| Built into the standard desktop | MySQL and MariaDB | `driver-mysql` |
+| `sqlite` | SQLite | `driver-sqlite` |
+| `postgresql` | PostgreSQL | `driver-postgres` |
+| `libsql` | libSQL and Turso | `driver-libsql,driver-sqlite` |
+| `duckdb` | DuckDB | `driver-duckdb` |
+| `mongodb` | MongoDB | `driver-mongodb` |
+| `redis` | Redis and Valkey | `driver-redis` |
+| `clickhouse` | ClickHouse | `driver-clickhouse` |
+| `sqlserver` | SQL Server | `driver-mssql` |
+
+The file `kosh-drivers-<version>-<target>.json` maps each family to the SHA-256 digest, byte count and filename of its executable. Verification regenerates this index using local package files. It checks consistency only. Anyone replacing both a file and its index can produce matching checksums. The desktop embeds the approved index at build time, so distribute the same bytes it pins. Native drivers run under the current user and receive the selected database profile.
+
+## Project boundaries
+
+- [database-domain](crates/database-domain) owns shared schema, result and mutation types.
+- [driver-plugin-sdk](crates/driver-plugin-sdk) owns the Rust trait and the newline-delimited request and response protocol.
+- [database-drivers](crates/database-drivers) owns adapters, connection reuse, the session manager and the driver executable.
+- [xtask](xtask) builds packages and checks their integrity. Only a manual run of [Driver checks](.github/workflows/check.yml) produces multi-platform CI artifacts. This workflow never publishes a release.
+
+The shared crates started at [desktop commit 314ed65](https://github.com/koshdb/kosh/commit/314ed65e302edcd2cb747e8ddf4d416f02c8c66a). Maintain them here and update the desktop's pinned snapshot in a separate reviewed change. Keep driver versions aligned with the consuming build. Community registration belongs in the [registry](https://github.com/koshdb/registry). Registration alone does not grant permission to execute a package.
+
+## Contribute
+
+See the [development and testing guide](CONTRIBUTING.md) and the [in-memory driver example](crates/driver-plugin-sdk/examples/community_driver.rs). The project uses the [Apache 2.0 license](LICENSE).

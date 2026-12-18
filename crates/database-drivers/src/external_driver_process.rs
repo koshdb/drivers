@@ -1,0 +1,270 @@
+use anyhow::{Context, Result, bail};
+use async_trait::async_trait;
+use database_domain::{CatalogSnapshot, ConnectionProfile, EngineKind, QueryResult};
+use driver_plugin_sdk::{
+    DriverManifest, DriverRpcRequest, DriverRpcResult, RpcEnvelope, RpcResponse,
+};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::Mutex;
+
+use crate::session_manager::{DatabaseSession, ObjectKind};
+
+struct RpcIo {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    awaiting_reply: bool,
+}
+
+/// Hosts a community-authored native database driver binary via stdio JSON-RPC 2.0.
+pub struct ExternalProcessSession {
+    io: Mutex<RpcIo>,
+    timeout: std::time::Duration,
+    next_id: AtomicU64,
+    engine: EngineKind,
+    database: parking_lot::RwLock<String>,
+}
+
+impl ExternalProcessSession {
+    pub async fn connect(profile: &ConnectionProfile, manifest: &DriverManifest) -> Result<Self> {
+        let mut cmd = Command::new(&manifest.executable);
+        cmd.args(&manifest.args)
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(0x0800_0000);
+
+        let mut child = cmd.spawn().with_context(|| {
+            format!(
+                "Failed spawning external driver '{}' ({})",
+                manifest.name, manifest.executable
+            )
+        })?;
+
+        let stdin = child
+            .stdin
+            .take()
+            .context("Missing external driver stdin")?;
+        let stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .context("Missing external driver stdout")?,
+        );
+
+        let session = Self {
+            io: Mutex::new(RpcIo {
+                child,
+                stdin,
+                stdout,
+                awaiting_reply: false,
+            }),
+            timeout: crate::session_manager::query_timeout_for(profile),
+            next_id: AtomicU64::new(1),
+            engine: profile.engine.clone(),
+            database: parking_lot::RwLock::new(profile.database.clone()),
+        };
+
+        session
+            .call(DriverRpcRequest::Connect {
+                profile: Box::new(profile.clone()),
+            })
+            .await?;
+
+        Ok(session)
+    }
+
+    async fn call(&self, request: DriverRpcRequest) -> Result<DriverRpcResult> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut io = self.io.lock().await;
+        // Cancellation can drop a future between a write and its reply. Never
+        // send a subsequent statement into a stream that is out of sync.
+        if io.awaiting_reply {
+            let _ = io.child.start_kill();
+            bail!("Previous driver call was interrupted. Reconnect and verify any writes.");
+        }
+        let line = driver_plugin_sdk::encode_frame(&RpcEnvelope { id, request })
+            .context("Cannot encode a driver request within 16 MiB")?;
+        io.awaiting_reply = true;
+        let exchange = async {
+            io.stdin.write_all(&line).await?;
+            drop(line);
+            io.stdin.flush().await?;
+            let resp_line = driver_plugin_sdk::read_frame(&mut io.stdout)
+                .await?
+                .context("External driver process exited unexpectedly")?;
+            let resp: RpcResponse = serde_json::from_str(&resp_line)?;
+            anyhow::ensure!(resp.id == id, "Unexpected driver response ID");
+            Ok::<_, anyhow::Error>(resp)
+        };
+        let resp = match tokio::time::timeout(self.timeout, exchange).await {
+            Ok(Ok(resp)) => resp,
+            failed => {
+                let _ = io.child.start_kill();
+                let reason = match failed {
+                    Ok(Err(e)) => e.to_string(),
+                    _ => "Driver timed out".into(),
+                };
+                bail!("{reason}. Reconnect and verify any writes before retrying.");
+            }
+        };
+        io.awaiting_reply = false;
+        if !resp.ok {
+            bail!(
+                resp.error
+                    .unwrap_or_else(|| "Unknown external driver error".into())
+            );
+        }
+        resp.result
+            .context("External driver returned empty payload")
+    }
+}
+
+#[async_trait]
+impl DatabaseSession for ExternalProcessSession {
+    fn engine(&self) -> &EngineKind {
+        &self.engine
+    }
+
+    fn active_database(&self) -> Option<String> {
+        Some(self.database.read().clone())
+    }
+
+    async fn set_active_database(&self, database: &str) -> Result<()> {
+        self.call(DriverRpcRequest::SetActiveDatabase {
+            database: database.into(),
+        })
+        .await?;
+        *self.database.write() = database.into();
+        Ok(())
+    }
+
+    async fn fetch_table_page_where(
+        &self,
+        schema: Option<&str>,
+        table: &str,
+        where_clause: Option<&str>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<QueryResult> {
+        let Some(filter) = where_clause.filter(|s| !s.trim().is_empty()) else {
+            return self.fetch_table_page(schema, table, offset, limit).await;
+        };
+        match self
+            .call(DriverRpcRequest::FetchFilteredPage {
+                schema: schema.map(str::to_owned),
+                table: table.into(),
+                filter: filter.into(),
+                offset,
+                limit,
+            })
+            .await?
+        {
+            DriverRpcResult::QueryResult(res) => Ok(res),
+            _ => bail!("Unexpected response for filtered page"),
+        }
+    }
+
+    async fn ping(&self) -> Result<()> {
+        self.call(DriverRpcRequest::Ping).await?;
+        Ok(())
+    }
+
+    async fn introspect_catalog(&self) -> Result<CatalogSnapshot> {
+        match self.call(DriverRpcRequest::IntrospectCatalog).await? {
+            DriverRpcResult::Catalog(cat) => Ok(cat),
+            _ => bail!("Unexpected RPC response for IntrospectCatalog"),
+        }
+    }
+
+    async fn execute(&self, query: &str, max_rows: usize) -> Result<QueryResult> {
+        match self
+            .call(DriverRpcRequest::ExecuteQuery {
+                query: query.to_string(),
+                max_rows,
+            })
+            .await?
+        {
+            DriverRpcResult::QueryResult(res) => Ok(res),
+            _ => bail!("Unexpected RPC response for ExecuteQuery"),
+        }
+    }
+
+    async fn fetch_table_page(
+        &self,
+        schema: Option<&str>,
+        table: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<QueryResult> {
+        match self
+            .call(DriverRpcRequest::FetchTablePage {
+                schema: schema.map(ToString::to_string),
+                table: table.to_string(),
+                offset,
+                limit,
+            })
+            .await?
+        {
+            DriverRpcResult::QueryResult(res) => Ok(res),
+            _ => bail!("Unexpected RPC response for FetchTablePage"),
+        }
+    }
+
+    async fn explain(&self, query: &str) -> Result<String> {
+        match self
+            .call(DriverRpcRequest::ExplainQuery {
+                query: query.to_string(),
+            })
+            .await?
+        {
+            DriverRpcResult::Text(txt) => Ok(txt),
+            _ => bail!("Unexpected RPC response for ExplainQuery"),
+        }
+    }
+
+    async fn get_object_ddl(
+        &self,
+        kind: ObjectKind,
+        schema: Option<&str>,
+        name: &str,
+    ) -> Result<String> {
+        match self
+            .call(DriverRpcRequest::GetObjectDdl {
+                kind: kind.as_str().to_string(),
+                schema: schema.map(ToString::to_string),
+                name: name.to_string(),
+            })
+            .await?
+        {
+            DriverRpcResult::Text(txt) => Ok(txt),
+            _ => bail!("Unexpected RPC response for GetObjectDdl"),
+        }
+    }
+
+    async fn execute_batch_statements(&self, statements: &[String]) -> Result<u64> {
+        match self
+            .call(DriverRpcRequest::ExecuteBatch {
+                statements: statements.to_vec(),
+            })
+            .await?
+        {
+            DriverRpcResult::Affected(n) => Ok(n),
+            _ => bail!("Unexpected RPC response for ExecuteBatch"),
+        }
+    }
+
+    async fn close(&self) -> Result<()> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            self.call(DriverRpcRequest::Disconnect),
+        )
+        .await??;
+        Ok(())
+    }
+}

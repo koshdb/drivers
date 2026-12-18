@@ -1,0 +1,82 @@
+name: Driver checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drivers-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy,rustfmt
+      - run: cargo fmt -p xtask --check
+      - run: cargo clippy --locked --workspace --all-targets --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-mysql -- -D warnings
+      - run: cargo test --locked --workspace --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-mysql
+      - run: cargo xtask build --only sqlite
+      - run: cargo xtask verify --only sqlite
+
+  packages:
+    name: Native packages (${{ matrix.target }})
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15
+            target: x86_64-apple-darwin
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Select macOS deployment target
+        if: runner.os == 'macOS'
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=11.0' >> "$GITHUB_ENV"
+      - run: cargo xtask build --target ${{ matrix.target }}
+      - run: cargo xtask verify --target ${{ matrix.target }}
+      - name: Exercise locally runnable packages
+        shell: bash
+        run: |
+          if rustc -vV | grep -Fq "host: ${{ matrix.target }}"; then
+            cargo xtask smoke
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kosh-drivers-${{ matrix.target }}
+          path: dist/drivers/*
+          if-no-files-found: error
+          retention-days: 7
