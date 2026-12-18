@@ -20,7 +20,7 @@ env:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,8 +29,8 @@ jobs:
         with:
           components: clippy,rustfmt
       - run: cargo fmt -p xtask --check
-      - run: cargo clippy --locked --workspace --all-targets --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-mysql -- -D warnings
-      - run: cargo test --locked --workspace --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-mysql
+      - run: cargo clippy --locked --workspace --all-targets --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-libsql,database-drivers/pure-rust -- -D warnings
+      - run: cargo test --locked --workspace --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-libsql,database-drivers/pure-rust
       - run: cargo xtask build --only sqlite
       - run: cargo xtask verify --only sqlite
 
