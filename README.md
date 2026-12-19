@@ -36,6 +36,12 @@ Each build writes the selected executables and replaces the target's index in `d
 
 The file `kosh-drivers-<version>-<target>.json` maps each family to the SHA-256 digest, byte count and filename of its executable. Verification regenerates this index using local package files. It checks consistency only. Anyone replacing both a file and its index can produce matching checksums. The desktop embeds the approved index at build time, so distribute the same bytes it pins. Native drivers run under the current user and receive the selected database profile. The launcher passes an allowlist of system paths, temporary directories, locale, timezone and certificate settings. Shell secrets and loader overrides are excluded. This reduces accidental disclosure. Native code still has the user's file and network access.
 
+## Idle connections
+
+MySQL, MariaDB and PostgreSQL share one session across tabs for a saved profile. When you only browse the catalog and unfiltered table pages, the driver releases the socket after two minutes of inactivity. The next request opens a single connection and restores the selected database or schema. No keepalive query is needed.
+
+Set `options.browser_idle_secs` in the connection profile to a string containing the idle period in seconds. Use `"0"` to keep the socket open. The default is `"120"`, with a maximum of one day. Running custom SQL, a filter or a batch keeps the session until you disconnect, so temporary tables and transactions survive the idle timeout. Server timeouts still apply.
+
 ## Project boundaries
 
 - [database-domain](crates/database-domain) owns shared schema, result and mutation types.
