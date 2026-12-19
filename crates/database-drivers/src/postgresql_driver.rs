@@ -1026,9 +1026,14 @@ impl DatabaseSession for PostgresSession {
         if self.read_only {
             anyhow::bail!("Connection is in Read-Only mode.");
         }
+        if statements.is_empty() {
+            return Ok(0);
+        }
         let client = self.client_for(Usage::UserSql).await?;
-        let batch = format!("BEGIN;\n{}\nCOMMIT;", statements.join("\n"));
-        // The server may have committed before the connection was lost.
+        // PostgreSQL executes one simple-query message as a unit. An explicit
+        // BEGIN here strands the session on error and COMMIT would also commit
+        // any pre-existing user transaction. Never retry a failed write.
+        let batch = statements.join("\n;\n");
         client.batch_execute(&batch).await?;
         Ok(statements.len() as u64)
     }
@@ -1681,6 +1686,43 @@ fn decode_pg_binary_tsvector(raw: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires disposable loopback PostgreSQL"]
+    async fn postgres_grid_batch_recovers_on_failure_and_respects_user_transactions() -> Result<()> {
+        let mut profile = ConnectionProfile::new("local", EngineKind::PostgreSql);
+        profile.host = "127.0.0.1".into();
+        profile.port = Some(54789);
+        profile.username = "kosh".into();
+        profile.database = "postgres".into();
+        profile.tls_mode = TlsMode::Disable;
+        let session = PostgresSession::connect(&profile).await?;
+        session.execute("CREATE TEMP TABLE edits (id int PRIMARY KEY)", 1).await?;
+        let count = session.execute_batch_statements(&[
+            "INSERT INTO edits VALUES (1)".into(),
+            "INSERT INTO edits VALUES (2)".into(),
+        ]).await?;
+        assert_eq!(count, 2);
+
+        // Both statements must parse. The second fails during execution.
+        let err = session.execute_batch_statements(&[
+            "UPDATE edits SET id = 3 WHERE id = 2;".into(),
+            "INSERT INTO edits VALUES (3);".into(),
+        ]).await.unwrap_err();
+        let db_err = err.downcast_ref::<tokio_postgres::Error>().unwrap();
+        assert_eq!(db_err.code(), Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION));
+        let ids = "SELECT id FROM edits ORDER BY id";
+        let result = session.execute(ids, 2).await?;
+        assert_eq!(result.grid.row_count, 2);
+        assert_eq!(result.grid.get(1, 0).unwrap().display_full(), "2");
+
+        session.execute("BEGIN", 1).await?;
+        session.execute_batch_statements(&["DELETE FROM edits WHERE id = 2;".into()]).await?;
+        assert_eq!(session.execute(ids, 2).await?.grid.row_count, 1);
+        session.execute("ROLLBACK", 1).await?;
+        assert_eq!(session.execute(ids, 2).await?.grid.row_count, 2);
+        session.close().await
+    }
 
     #[tokio::test]
     #[ignore = "requires disposable loopback PostgreSQL with public.sample"]
