@@ -48,9 +48,15 @@ Set `options.browser_idle_secs` in the connection profile to a string containing
 
 Custom SQL, SQL filters, batches and Redis or Valkey console commands keep the session open until you disconnect. This preserves temporary tables, transactions and command state. Redis and Valkey key patterns use `SCAN MATCH` and remain eligible for idle release. Server timeouts still apply.
 
+## Query previews
+
+A plain table read such as `SELECT * FROM orders` requests at most one row beyond the preview size on MySQL, MariaDB, PostgreSQL and remote libSQL. The extra row tells the grid whether more results exist. The driver preserves explicit limits and leaves complex statements to the caller. Use an explicit limit on filtered or joined queries when transfer size matters.
+
+ClickHouse uses its HTTP limit setting. DuckDB bounds the result inside the query and starts with one execution thread. A user can adjust parallelism with `SET threads`. Result limits do not bound the cost of a sort, join or aggregation.
+
 ## Local SQLite processes
 
-One verified SQLite executable hosts up to four local or development profiles. Each has its own database handle, temporary tables and transaction state. A cancelled request retires only its channel. An unexpected process exit disconnects the group and requires an explicit reconnect. Kosh never replays a write.
+One verified SQLite executable hosts up to four local or development profiles. This includes local libSQL files without a URI, credentials or custom options. Shared handles each start with a 512 KiB page cache. Each has its own database handle, temporary tables and transaction state. A cancelled request retires only its channel. An unexpected process exit disconnects the group and requires an explicit reconnect. Kosh never replays a write.
 
 Use a dedicated process for crash isolation, `ATTACH` and process-wide settings such as heap limits. Set `options.sqlite_isolated` to `"true"` for that profile. Staging, production, URI connections and community packages always use dedicated processes. The shared pipe is private to the packaged worker. Driver authors can keep using the single-session SDK protocol.
 
