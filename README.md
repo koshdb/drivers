@@ -38,6 +38,10 @@ The file `kosh-drivers-<version>-<target>.json` maps each family to the SHA-256 
 
 ## Idle connections
 
+The manager admits at most two profiles per configured host and port. Set `options.server_connection_limit` to `"1"` for a stricter profile. The lowest limit among the requested and reserved profiles applies. A reservation lasts through login, idle release and disconnect. MongoDB uses one profile with one application socket and polling monitoring per member. The limit applies within one manager. It cannot identify DNS aliases, additional replica members or independent processes, or control HTTP pools and third-party transports.
+
+`ConnectionManager::server_usage` returns used and available capacity as (reserved profiles, limit). `DatabaseSession::activity` inspects driver state on demand without running a query. A released socket leaves its slot reserved so the same profile can resume.
+
 MySQL, MariaDB, PostgreSQL, Redis and Valkey share one session across tabs for a saved profile. After two minutes without activity, the driver releases the socket used to browse the catalog, unfiltered tables or Redis and Valkey key previews. The next request opens one connection and restores the selected database or schema. No keepalive query is needed.
 
 Set `options.browser_idle_secs` in the connection profile to a string containing the idle period in seconds. Use `"0"` to keep the socket open. The default is `"120"`, with a maximum of one day.
