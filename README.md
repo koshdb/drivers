@@ -38,9 +38,17 @@ The file `kosh-drivers-<version>-<target>.json` maps each family to the SHA-256 
 
 ## Idle connections
 
-MySQL, MariaDB and PostgreSQL share one session across tabs for a saved profile. When you only browse the catalog and unfiltered table pages, the driver releases the socket after two minutes of inactivity. The next request opens a single connection and restores the selected database or schema. No keepalive query is needed.
+MySQL, MariaDB, PostgreSQL, Redis and Valkey share one session across tabs for a saved profile. After two minutes without activity, the driver releases the socket used to browse the catalog, unfiltered tables or Redis and Valkey key previews. The next request opens one connection and restores the selected database or schema. No keepalive query is needed.
 
-Set `options.browser_idle_secs` in the connection profile to a string containing the idle period in seconds. Use `"0"` to keep the socket open. The default is `"120"`, with a maximum of one day. Running custom SQL, a filter or a batch keeps the session until you disconnect, so temporary tables and transactions survive the idle timeout. Server timeouts still apply.
+Set `options.browser_idle_secs` in the connection profile to a string containing the idle period in seconds. Use `"0"` to keep the socket open. The default is `"120"`, with a maximum of one day.
+
+Custom SQL, SQL filters, batches and Redis or Valkey console commands keep the session open until you disconnect. This preserves temporary tables, transactions and command state. Redis and Valkey key patterns use `SCAN MATCH` and remain eligible for idle release. Server timeouts still apply.
+
+## Local SQLite processes
+
+One verified SQLite executable hosts up to four local or development profiles. Each has its own database handle, temporary tables and transaction state. A cancelled request retires only its channel. An unexpected process exit disconnects the group and requires an explicit reconnect. Kosh never replays a write.
+
+Use a dedicated process for crash isolation, `ATTACH` and process-wide settings such as heap limits. Set `options.sqlite_isolated` to `"true"` for that profile. Staging, production, URI connections and community packages always use dedicated processes. The shared pipe is private to the packaged worker. Driver authors can keep using the single-session SDK protocol.
 
 ## Project boundaries
 
