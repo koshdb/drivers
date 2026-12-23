@@ -18,7 +18,7 @@ cargo xtask build --target aarch64-apple-darwin --only postgresql redis
 cargo xtask verify --target aarch64-apple-darwin --only postgresql redis
 ```
 
-After building all eight packages for the host, run `cargo xtask smoke`. It verifies the entire index before starting any process. SQLite, DuckDB and libSQL run `SELECT 42` in memory. The other five packages must reject commands before login. Each process has a 30-second timeout. Run this test only on packages built from trusted source.
+After building all nine packages for the host, run `cargo xtask smoke`. It verifies the entire index before starting any process. SQLite, DuckDB and libSQL run `SELECT 42` in memory. The other six packages must reject commands before login. Each process has a 30-second timeout. Run this test only on packages built from trusted source.
 
 Each build writes the selected executables and replaces the target's index in `dist/drivers/`. Use the same driver order when verifying a subset. An older executable left in the directory is outside that subset. Use a clean checkout for distribution.
 
@@ -32,6 +32,7 @@ Each build writes the selected executables and replaces the target's index in `d
 | `mongodb` | MongoDB | `driver-mongodb` |
 | `redis` | Redis and Valkey | `driver-redis` |
 | `clickhouse` | ClickHouse | `driver-clickhouse` |
+| `s3` | [Amazon S3](https://github.com/koshdb/driver-s3) (read only) | `driver-s3` |
 | `sqlserver` | SQL Server | `driver-mssql` |
 
 The file `kosh-drivers-<version>-<target>.json` maps each family to the SHA-256 digest, byte count and filename of its executable. Verification regenerates this index using local package files. It checks consistency only. Anyone replacing both a file and its index can produce matching checksums. The desktop embeds the approved index at build time, so distribute the same bytes it pins. Native drivers run under the current user and receive the selected database profile. The launcher passes an allowlist of system paths, temporary directories, locale, timezone and certificate settings. Shell secrets and loader overrides are excluded. This reduces accidental disclosure. Native code still has the user's file and network access.
