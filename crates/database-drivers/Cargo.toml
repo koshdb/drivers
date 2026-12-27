@@ -48,6 +48,7 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true
+percent-encoding = "2"
 uuid.workspace = true
 database-domain = { path = "../database-domain" }
 driver-plugin-sdk = { path = "../driver-plugin-sdk" }

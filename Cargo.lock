@@ -943,6 +943,7 @@ dependencies = [
  "mongodb",
  "mysql_async",
  "parking_lot",
+ "percent-encoding",
  "redis",
  "reqwest",
  "rusqlite",

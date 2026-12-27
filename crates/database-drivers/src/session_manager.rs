@@ -11,6 +11,7 @@ use tokio::runtime::Runtime;
 use uuid::Uuid;
 use database_domain::{CatalogSnapshot, ConnectionProfile, EngineKind, QueryResult};
 use driver_plugin_sdk::DriverManifest;
+pub use driver_plugin_sdk::LoginLimit;
 use tokio_util::sync::CancellationToken;
 
 mod idle;
@@ -404,7 +405,11 @@ impl ConnectionManager {
             result = async {
                 let permit = self.server_limits.reserve(profile).await?;
                 self.check_current(profile.id, slot)?;
-                let inner = self.open_session(profile).await?;
+                let inner = self.open_session(profile).await.inspect_err(|err| {
+                    if let Some(limit) = err.downcast_ref::<LoginLimit>() {
+                        self.server_limits.refused(profile, *limit);
+                    }
+                })?;
                 Ok(ManagedSession::new(inner, permit, slot.cancelled.clone()))
             } => result,
         };

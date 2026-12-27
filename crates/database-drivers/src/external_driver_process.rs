@@ -140,7 +140,11 @@ impl ExternalProcessSession {
         let session = Self {
             pid,
             io: Mutex::new(io),
-            timeout: crate::session_manager::query_timeout_for(profile),
+            // Let the S3 HTTP timeout return a normal, framed error before
+            // considering the worker unresponsive and retiring the session.
+            timeout: crate::session_manager::query_timeout_for(profile)
+                + if profile.engine == EngineKind::S3 { std::time::Duration::from_secs(2) }
+                  else { std::time::Duration::ZERO },
             next_id: AtomicU64::new(1),
             engine: profile.engine.clone(),
             database: parking_lot::RwLock::new(Some(profile.database.clone())),
@@ -225,6 +229,9 @@ impl ExternalProcessSession {
             let _ = self.capabilities.set(capabilities);
         }
         if !resp.ok {
+            if let Some(limit) = resp.login_limit {
+                return Err(anyhow::Error::new(limit).context(resp.error.unwrap_or_else(|| limit.to_string())));
+            }
             bail!(
                 resp.error
                     .unwrap_or_else(|| "Unknown external driver error".into())
@@ -434,6 +441,7 @@ mod tests {
             ok: true,
             result: Some(DriverRpcResult::Ack),
             active_database: None,
+            login_limit: None,
             error: None,
             capabilities: None,
         };
