@@ -2,13 +2,13 @@
 
 Native database adapters, data types and the Rust driver SDK for [Kosh](https://github.com/koshdb/kosh). Build one driver here without compiling the desktop or creating a database account.
 
-## Build and verify SQLite
+## Build and verify MySQL
 
 Use stable Rust with edition 2024 support and a native C/C++ toolchain. SQLite and DuckDB compile bundled engine libraries. DuckDB also needs a working C++ compiler and can take substantially longer to build.
 
 ```sh
-cargo xtask build --only sqlite
-cargo xtask verify --only sqlite
+cargo xtask build --only mysql
+cargo xtask verify --only mysql
 ```
 
 For a complete package set, omit `--only` on both commands. For a specific target, add the same `--target` triple to both commands. Cross-compiling also requires the appropriate Rust target, linker and native SDK.
@@ -18,14 +18,14 @@ cargo xtask build --target aarch64-apple-darwin --only postgresql redis
 cargo xtask verify --target aarch64-apple-darwin --only postgresql redis
 ```
 
-After building all nine packages for the host, run `cargo xtask smoke`. It verifies the entire index before starting any process. SQLite, DuckDB and libSQL run `SELECT 42` in memory. The other six packages must reject commands before login. Each process has a 30-second timeout. Run this test only on packages built from trusted source.
+After building all nine packages for the host, run `cargo xtask smoke`. It verifies the entire index before starting any process. DuckDB and libSQL run `SELECT 42` in memory. The other seven packages must reject commands before login. Each process has a 30-second timeout. Run this test only on packages built from trusted source.
 
 Each build writes the selected executables and replaces the target's index in `dist/drivers/`. Use the same driver order when verifying a subset. An older executable left in the directory is outside that subset. Use a clean checkout for distribution.
 
 | Package family | Engines | Cargo features |
 | --- | --- | --- |
-| Built into the standard desktop | MySQL and MariaDB | `driver-mysql` |
-| `sqlite` | SQLite | `driver-sqlite` |
+| Built into the standard desktop | SQLite | `driver-sqlite` |
+| `mysql` | MySQL and MariaDB | `driver-mysql` |
 | `postgresql` | PostgreSQL | `driver-postgres` |
 | `libsql` | libSQL and Turso | `driver-libsql,driver-sqlite` |
 | `duckdb` | DuckDB | `driver-duckdb` |
@@ -57,7 +57,7 @@ ClickHouse uses its HTTP limit setting. DuckDB bounds the result inside the quer
 
 ## Local SQLite processes
 
-One verified SQLite executable hosts up to four local or development profiles. This includes local libSQL files without a URI, credentials or custom options. Shared handles each start with a 512 KiB page cache. Each has its own database handle, temporary tables and transaction state. A cancelled request retires only its channel. An unexpected process exit disconnects the group and requires an explicit reconnect. Kosh never replays a write.
+The standard desktop opens ordinary local SQLite files in process. Every profile has its own handle, transaction state and temporary tables. Local libSQL files use the optional libSQL package. Credentials, URIs and custom options require a dedicated driver process. Kosh never replays writes after a driver failure.
 
 Use a dedicated process for crash isolation, `ATTACH` and process-wide settings such as heap limits. Set `options.sqlite_isolated` to `"true"` for that profile. Staging, production, URI connections and community packages always use dedicated processes. The shared pipe is private to the packaged worker. Driver authors can keep using the single-session SDK protocol.
 

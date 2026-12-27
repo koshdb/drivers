@@ -31,8 +31,8 @@ jobs:
       - run: cargo fmt -p xtask --check
       - run: cargo clippy --locked --workspace --all-targets --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-libsql,database-drivers/pure-rust -- -D warnings
       - run: cargo test --locked --workspace --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-libsql,database-drivers/pure-rust
-      - run: cargo xtask build --only sqlite
-      - run: cargo xtask verify --only sqlite
+      - run: cargo xtask build --only mysql
+      - run: cargo xtask verify --only mysql
 
   clickhouse:
     name: ClickHouse HTTP paging
