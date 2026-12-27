@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.3"
+version = "0.6.4"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Amit Anand"]
@@ -32,7 +32,6 @@ sha2 = "0.10"
 smallvec = "1"
 sqlparser = "0.64"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "time", "sync", "macros", "process"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 tracing = "0.1"
 url = "2"
