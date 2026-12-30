@@ -12,12 +12,18 @@ The sample returns fixed data. For a real driver, enforce connection state, page
 
 ## Run checks
 
-The regular test job exercises SQLite in memory and compiles MySQL support. It includes a real subprocess test that covers catalog inspection, filtered reads, rollback and oversized values.
+The regular test job exercises SQLite, libSQL and the pure Rust network adapters. Subprocess tests cover catalog inspection, filtered reads, rollback and oversized values.
 
 ```sh
 cargo fmt -p xtask --check
-cargo clippy --locked --workspace --all-targets --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-mysql -- -D warnings
-cargo test --locked --workspace --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-mysql
+cargo clippy --locked --workspace --all-targets --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-libsql,database-drivers/pure-rust -- -D warnings
+cargo test --locked --workspace --no-default-features --features database-drivers/driver-sqlite,database-drivers/driver-libsql,database-drivers/pure-rust
+```
+
+Run the service tests independently with temporary loopback listeners. These tests exercise the packaged worker protocol, page bounds, socket reuse, idle release, cancellation and safe errors. They use synthetic HTTP responses without contacting any real deployment.
+
+```sh
+cargo test --locked -p database-drivers --no-default-features --features driver-rabbitmq,driver-jenkins,driver-kubernetes --test service_drivers
 ```
 
 Run `cargo test --locked --workspace` for all built-in adapters, including bundled DuckDB. Tests marked ignored require disposable services. Only run them with isolated loopback fixtures as described below.

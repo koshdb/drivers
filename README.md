@@ -1,6 +1,6 @@
 # Kosh drivers
 
-Native database adapters, data types and the Rust driver SDK for [Kosh](https://github.com/koshdb/kosh). Build one driver here without compiling the desktop or creating a database account.
+Native database and service adapters, data types and the Rust driver SDK for [Kosh](https://github.com/koshdb/kosh). Build one driver here without compiling the desktop or creating a database account.
 
 ## Build and verify MySQL
 
@@ -18,7 +18,7 @@ cargo xtask build --target aarch64-apple-darwin --only postgresql redis
 cargo xtask verify --target aarch64-apple-darwin --only postgresql redis
 ```
 
-After building all nine packages for the host, run `cargo xtask smoke`. It verifies the entire index before starting any process. DuckDB and libSQL run `SELECT 42` in memory. The other seven packages must reject commands before login. Each process has a 30-second timeout. Run this test only on packages built from trusted source.
+After building all twelve packages for the host, run `cargo xtask smoke`. It verifies the entire index before starting any process. DuckDB and libSQL run `SELECT 42` in memory. The other ten packages must reject commands before login. Each process has a 30-second timeout. Run this test only on packages built from trusted source.
 
 Each build writes the selected executables and replaces the target's index in `dist/drivers/`. Use the same driver order when verifying a subset. An older executable left in the directory is outside that subset. Use a clean checkout for distribution.
 
@@ -34,12 +34,31 @@ Each build writes the selected executables and replaces the target's index in `d
 | `clickhouse` | ClickHouse | `driver-clickhouse` |
 | `s3` | [Amazon S3](https://github.com/koshdb/driver-s3) (read only) | `driver-s3` |
 | `sqlserver` | SQL Server | `driver-mssql` |
+| `rabbitmq` | RabbitMQ Management (read only) | `driver-rabbitmq` |
+| `jenkins` | Jenkins (read only) | `driver-jenkins` |
+| `kubernetes` | Kubernetes (read only) | `driver-kubernetes` |
 
 The file `kosh-drivers-<version>-<target>.json` maps each family to the SHA-256 digest, byte count and filename of its executable. Verification regenerates this index using local package files. It checks consistency only. Anyone replacing both a file and its index can produce matching checksums. The desktop embeds the approved index at build time, so distribute the same bytes it pins. Native drivers run under the current user and receive the selected database profile. The launcher passes an allowlist of system paths, temporary directories, locale, timezone and certificate settings. Shell secrets and loader overrides are excluded. This reduces accidental disclosure. Native code still has the user's file and network access.
 
+## Browse service resources
+
+Install the service package, enter the host without a scheme, then choose a resource in the explorer. Each service also supports `LIST <resource>` in the console.
+
+| Service | HTTPS port | Scope in `profile.database` | Authentication | Resources |
+| --- | --- | --- | --- | --- |
+| [RabbitMQ management API](https://www.rabbitmq.com/docs/http-api-reference) | 15671 | Virtual host, default `/` | Username and password | `queues`, `exchanges` |
+| [Jenkins remote API](https://www.jenkins.io/doc/book/using/remote-access-api/) | 443 | Context path such as `/jenkins`, or empty for the server root | Username and API token | `jobs`, `queue` |
+| [Kubernetes API](https://kubernetes.io/docs/reference/using-api/api-concepts/) | 6443 | One namespace, default `default` | Bearer token, empty username | `pods`, `services`, `deployments`, `statefulsets`, `jobs` |
+
+Use the password field for passwords and tokens. Leave credentials empty only when the endpoint allows anonymous reads. Use a trusted server certificate and the final host. The drivers reject redirects and allow plain HTTP only when TLS is explicitly disabled on loopback.
+
+The connection check verifies service identity. Opening a resource checks permissions and requests one page, up to 500 rows or 2 MiB. Reduce the page size if a response is too large. Kubernetes requires Table responses. Use Next for subsequent pages and refresh from page one if a continuation expires. Jenkins lists top-level jobs and queued tasks. The drivers support no writes, arbitrary HTTP calls, SQL filters or background polling.
+
+Each profile serializes requests across tabs, reuses one HTTP client and drops it after the idle period. Browsing resumes on demand without a second login probe.
+
 ## Idle connections
 
-The manager admits at most two profiles per configured host and port. Set `options.server_connection_limit` to `"1"` for a stricter profile. The lowest limit among the requested and reserved profiles applies. A reservation lasts through login, idle release and disconnect. MongoDB uses one profile with one application socket and polling monitoring per member. The limit applies within one manager. It cannot identify DNS aliases, additional replica members or independent processes, or control HTTP pools and third-party transports.
+The manager admits one profile per configured host and port. Legacy `options.server_connection_limit` values cannot increase the limit. A reservation lasts through login, idle release and disconnect. MongoDB uses one profile with one application socket and polling monitoring per member. The limit applies within one manager. It cannot identify DNS aliases, additional replica members or independent processes, or control HTTP pools and third-party transports.
 
 `ConnectionManager::server_usage` returns used and available capacity as (reserved profiles, limit). `DatabaseSession::activity` inspects driver state on demand without running a query. A released socket leaves its slot reserved so the same profile can resume.
 
